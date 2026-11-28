@@ -3,7 +3,8 @@
 适用于正点原子 ATK-DNESP32S3 开发板和配套 2.4 寸 ATK-MD0240（ST7789，320×240）。固件提供八页中文自检，包括板载外设、Wi‑Fi 与 BLE 扫描、三台网络收音机，以及固定 24 FPS 的全屏刷屏对照。使用 ESP-IDF v5.5.2 构建。
 
 - [硬件引脚、跳线和双 USB 口](../../docs/hardware.md)
-- [上板验证记录和视频性能数据](validation.md)
+- [开发与上板实测](validation.md)
+- [LCD 速度与撕裂实验](video-analysis.md)
 - [第三方组件与资产许可](../../THIRD_PARTY_NOTICES.md)
 
 ## 自检页面

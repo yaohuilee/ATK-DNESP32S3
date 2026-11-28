@@ -6,7 +6,9 @@
 | --- | --- |
 | [`docs/`](docs/hardware.md) | 开发板引脚、跳线、两个 USB 口和官方资料入口。 |
 | [`firmware/selftest/`](firmware/selftest/README.md) | 独立的 ESP-IDF 工程，包含板载外设自检、Wi‑Fi 和 BLE 扫描、网络收音机及 LCD 刷屏测试。 |
-| [上板验证记录](firmware/selftest/validation.md) | 历次板测结果、40/80 MHz SPI 对照和待验证项目。 |
+| [开发与上板实测](firmware/selftest/validation.md) | 从首次烧录、板载外设和无线扫描到三台收音机的测试过程、结果与证据。 |
+| [LCD 速度与撕裂实验](firmware/selftest/video-analysis.md) | 五轮优化、一次 DMA 失败、两次目测对照、原始指标和复测步骤。 |
+| [串口证据节选](firmware/selftest/evidence/serial-excerpts.txt) | 板载外设、两轮无线扫描、收音机和各阶段视频测试的串口原文。 |
 
 每个固件在 `firmware/` 下使用独立的项目目录，源码、构建配置、资源和专属文档放在各自项目内。通用硬件资料集中在仓库根目录的 `docs/`。
 

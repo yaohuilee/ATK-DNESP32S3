@@ -1,0 +1,13 @@
+stage,spi_mhz,pacing,frames,fps,mean_decode_us,mean_lcd_us,frame_p95_us,first_frame_us
+initial,20,as_fast_as_possible,90,6.2,13647,145657,160121,166588
+initial,40,as_fast_as_possible,90,6.2,13632,145611,160001,158364
+striped_dma,20,as_fast_as_possible,90,9.9,13658,85632,100001,106436
+striped_dma,40,as_fast_as_possible,90,14.2,13645,55593,70001,68340
+dual_core,20,as_fast_as_possible,90,15.6,13906,62453,71801,77415
+dual_core,40,as_fast_as_possible,90,30.1,13928,31700,39121,46326
+dual_core_repeat,20,as_fast_as_possible,90,15.6,13897,62455,71725,77082
+dual_core_repeat,40,as_fast_as_possible,90,30.2,13927,31692,39005,46334
+pacing_ab,40,as_fast_as_possible,90,30.3,13910,31697,39071,46559
+pacing_ab,40,fixed_24,90,24.0,13949,32096,41683,46354
+clock_ab,40,fixed_24,90,24.0,13987,32104,41687,46568
+clock_ab,80,fixed_24,90,24.0,13666,16449,41684,30995

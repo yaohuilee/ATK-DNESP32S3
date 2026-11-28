@@ -28,3 +28,5 @@
 如果应用导致 USB 串口无法正常使用，可尝试按住 BOOT、按一下 RESET，再松开 BOOT，让芯片进入 ROM 下载模式。CH340C 能独立于应用枚举，但烧录仍依赖 ESP32-S3 的 ROM 下载功能。永久禁用 ROM 下载的 eFuse 一旦烧写，USB 转串口也无法恢复该下载能力。测试过程未修改 eFuse。
 
 参考 [正点原子资料页](https://www.openedv.com/docs/boards/esp32/ATK-DNESP32S3.html)、[ATK-DNESP32S3 V1.2 原理图](https://github.com/openedv/ATK-DNESP32S3-Board/blob/master/1_docs/1_sch/ATK_DNESP32S3%20V1.2.pdf) 和 [Espressif USB Serial/JTAG 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html)。
+
+实测的端口识别、烧录顺序和关于“CH340 能否防变砖”的判断见[开发与上板实测](../firmware/selftest/validation.md#一型号确认双-usb-与烧录)。

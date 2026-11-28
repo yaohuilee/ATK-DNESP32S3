@@ -1,0 +1,89 @@
+ATK-DNESP32S3 上板串口日志节选
+
+以下是按项目筛选的原始串口行，括号内为各次启动后的毫秒数。各分组可能来自不同运行。
+未收录网络名、地址、设备标识或私人凭据。三台切换和屏幕撕裂来自人工观察，详见实测文档。
+
+=== 板载外设、红外与扩展 ===
+I (740) esp_psram: Adding pool of 8192K of PSRAM memory to heap allocator
+I (1246) board_checks: AP3216C=ESP_OK QMA6100P=ESP_OK ID=0x90 EEPROM=ESP_OK IR_RX=ESP_OK PSRAM=OK
+I (85156) selftest: Red LED GPIO1 set to LOW
+I (85326) selftest: Red LED GPIO1 set to HIGH
+I (86526) selftest: Speaker tone: sent (I2S ESP_OK, amp ESP_OK, stop ESP_OK)
+I (88006) selftest: Buzzer pulse sent
+I (132406) board_checks: IR TX: ESP_OK
+I (132526) board_checks: IR RX frame 1 with 46 symbols
+I (136766) board_checks: IR TX: ESP_OK
+I (136786) board_checks: IR RX frame 2 with 5 symbols
+I (142056) board_checks: IR TX: ESP_OK
+I (142076) board_checks: IR RX frame 3 with 5 symbols
+I (143126) board_checks: IR TX: ESP_OK
+I (143146) board_checks: IR RX frame 4 with 5 symbols
+I (143656) board_checks: IR TX: ESP_OK
+I (143676) board_checks: IR RX frame 5 with 5 symbols
+I (144096) board_checks: IR TX: ESP_OK
+I (144116) board_checks: IR RX frame 6 with 5 symbols
+I (145286) board_checks: IR TX: ESP_OK
+I (145306) board_checks: IR RX frame 7 with 5 symbols
+I (156206) board_checks: TF read: ESP_ERR_TIMEOUT; IR RX resume: ESP_OK
+I (158506) board_checks: TF read: ESP_ERR_TIMEOUT; IR RX resume: ESP_OK
+I (175586) external_temp: DHT11 result 4, temperature 0, humidity 0 (tenths)
+I (178356) external_temp: DHT11 result 4, temperature 0, humidity 0 (tenths)
+I (199486) external_temp: DHT11 result 4, temperature 0, humidity 0 (tenths)
+
+=== 两轮被动扫描 ===
+I (57875) radio_check: Wi-Fi passive scan: ESP_OK; APs=52; strongest RSSI=-50 dBm
+I (62925) radio_check: BLE passive scan: OK; addresses=59; strongest RSSI=-42 dBm
+I (74165) radio_check: Wi-Fi passive scan: ESP_OK; APs=49; strongest RSSI=-51 dBm
+I (79185) radio_check: BLE passive scan: OK; addresses=58; strongest RSSI=-41 dBm
+
+=== 经济之声播放及音量变化 ===
+I (6571) net_radio: CNR-2 playing TS 16579564, PCM 48000 Hz to I2S
+I (16571) net_radio: CNR-2 playing TS 16579565, PCM 48000 Hz to I2S
+I (23171) net_radio: Radio volume 60%
+I (32641) net_radio: Radio volume 50%
+I (33431) net_radio: Radio volume 40%
+I (35741) net_radio: Radio volume 50%
+I (36361) net_radio: Radio volume 60%
+I (36931) net_radio: Radio volume 70%
+I (37271) net_radio: Radio volume 80%
+
+=== 双核流水线初版失败 ===
+I (9028) video_bench: Starting 90-frame 320x240 MJPEG test, SPI 20000 kHz, DMA stripe 80 lines, two frame buffers
+E (9048) spi_master: check_trans_valid(1127): txdata transfer > hardware max supported len
+E (9048) video_bench: LCD frame output: 258
+
+=== 初始全屏测试 ===
+I (8918) video_bench: Starting 90-frame 320x240 MJPEG test at 20 MHz
+I (23328) video_bench: 20 MHz: 90 frames, 6.2 FPS, decode mean 13647 us, LCD mean 145657 us, frame P95 160121 us, first frame 166588 us
+I (23938) video_bench: Starting 90-frame 320x240 MJPEG test at 40 MHz
+I (38338) video_bench: 40 MHz: 90 frames, 6.2 FPS, decode mean 13632 us, LCD mean 145611 us, frame P95 160001 us, first frame 158364 us
+
+=== 分块 DMA ===
+I (9098) video_bench: Starting 90-frame 320x240 MJPEG test at 20 MHz, DMA stripe 80 lines
+I (18108) video_bench: 20 MHz: 90 frames, 9.9 FPS, decode mean 13658 us, LCD mean 85632 us, frame P95 100001 us, first frame 106436 us
+I (18718) video_bench: Starting 90-frame 320x240 MJPEG test at 40 MHz
+I (25018) video_bench: 40 MHz: 90 frames, 14.2 FPS, decode mean 13645 us, LCD mean 55593 us, frame P95 70001 us, first frame 68340 us
+
+=== 修复后双核流水线 ===
+I (8739) video_bench: Starting 90-frame 320x240 MJPEG test, SPI 20000 kHz, DMA stripe 51 lines, two frame buffers
+I (14509) video_bench: 20 MHz: 90 frames, 15.6 FPS, decode mean 13906 us, LCD mean 62453 us, frame P95 71801 us, first frame 77415 us
+I (15019) video_bench: Starting 90-frame 320x240 MJPEG test, SPI 40000 kHz, DMA stripe 51 lines, two frame buffers
+I (17999) video_bench: 40 MHz: 90 frames, 30.1 FPS, decode mean 13928 us, LCD mean 31700 us, frame P95 39121 us, first frame 46326 us
+
+=== 双核流水线复测 ===
+I (28039) video_bench: Starting 90-frame 320x240 MJPEG test, SPI 20000 kHz, DMA stripe 51 lines, two frame buffers
+I (33799) video_bench: 20 MHz: 90 frames, 15.6 FPS, decode mean 13897 us, LCD mean 62455 us, frame P95 71725 us, first frame 77082 us
+I (34309) video_bench: Starting 90-frame 320x240 MJPEG test, SPI 40000 kHz, DMA stripe 51 lines, two frame buffers
+I (37279) video_bench: 40 MHz: 90 frames, 30.2 FPS, decode mean 13927 us, LCD mean 31692 us, frame P95 39005 us, first frame 46334 us
+
+=== 40 MHz 不限帧和固定 24 FPS ===
+I (9899) video_bench: Starting unpaced, 90 frames at 320x240, SPI 40000 kHz, DMA stripe 51 lines
+I (12879) video_bench: unpaced: 90 frames, 30.3 FPS, decode mean 13910 us, LCD mean 31697 us, frame P95 39071 us, first frame 46559 us
+I (14489) video_bench: Starting fixed 24 FPS, 90 frames at 320x240, SPI 40000 kHz, DMA stripe 51 lines
+I (18239) video_bench: fixed 24 FPS: 90 frames, 24.0 FPS, decode mean 13949 us, LCD mean 32096 us, frame P95 41683 us, first frame 46354 us
+
+=== 固定 24 FPS 对照 40 / 80 MHz ===
+I (11283) video_bench: Starting fixed 24 FPS, 90 frames at 320x240, SPI 40000 kHz, DMA stripe 51 lines
+I (15033) video_bench: 40 MHz: 90 frames, 24.0 FPS, decode mean 13987 us, LCD mean 32104 us, frame P95 41687 us, first frame 46568 us
+I (16653) video_bench: Starting fixed 24 FPS, 90 frames at 320x240, SPI 80000 kHz, DMA stripe 51 lines
+I (20393) video_bench: 80 MHz: 90 frames, 24.0 FPS, decode mean 13666 us, LCD mean 16449 us, frame P95 41684 us, first frame 30995 us
