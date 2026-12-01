@@ -23,6 +23,7 @@
 #include "nes.h"
 #include "nes_pal.h"
 #include "nesinput.h"
+#include "nvs.h"
 #include "osd.h"
 #include "vid_drv.h"
 
@@ -62,8 +63,9 @@ static atomic_uint request, test_pulse, lcd_count, lcd_us, lcd_errors, ready_slo
 static atomic_uint lcd_max_gap_us, lcd_long_gaps;
 static atomic_bool running, failed, save_failed, suppress_enter, pause_request, paused, reset_request;
 static atomic_uint lcd_epoch;
-static atomic_uint state_operation, state_notice;
-static atomic_bool state_supported, state_exists, cartridge_choice, replace_cartridge_save;
+enum { EXIT_KEEP = 1, EXIT_WRITE, EXIT_DISCARD };
+static atomic_uint state_operation, state_notice, state_slot, exit_action;
+static atomic_bool state_supported, cartridge_choice;
 static unsigned generation;
 static nes6502_context cpu_work;
 static struct {
@@ -81,6 +83,7 @@ static struct {
     int16_t pcm[FRAME_SAMPLES];
     uint32_t pcm_guard_tail;
     unsigned session, rendered, queued, emulated, samples, nonzero, peak, errors, missed, chord;
+    unsigned skipped_draws, dropped_busy, dropped_replaced;
     unsigned previous_pad, hit_mask, released;
     unsigned resume_blocked;
     unsigned conversion_us, core_us, apu_us;
@@ -148,7 +151,10 @@ void vid_blit(bitmap_t *bitmap, int x, int y, int dest_x, int dest_y, int width,
     unsigned available = atomic_load(&free_slots);
     unsigned bit;
     do {
-        if (!available) return;
+        if (!available) {
+            ++game.dropped_busy;
+            return;
+        }
         bit = available & (0U - available);
     } while (!atomic_compare_exchange_weak(&free_slots, &available, available & ~bit));
     game.writing_slot = __builtin_ctz(bit);
@@ -181,7 +187,10 @@ void vid_flush(void)
     const unsigned published = (unsigned)game.writing_slot;
     game.writing_slot = -1;
     const unsigned replaced = atomic_exchange(&ready_slot, published + 1);
-    if (replaced) atomic_fetch_or(&free_slots, 1U << (replaced - 1));
+    if (replaced) {
+        ++game.dropped_replaced;
+        atomic_fetch_or(&free_slots, 1U << (replaced - 1));
+    }
     ++game.queued;
     xTaskNotifyGive(display_worker);
 }
@@ -384,24 +393,41 @@ static void await_resume(unsigned session, const fc_rom_info_t *rom, esp_timer_h
     atomic_store(&paused, true);
     ESP_LOGI(TAG, "Paused game=%s frame=%u", rom->id, game.emulated);
     while (atomic_load(&request) == session && atomic_load(&pause_request)) {
+        const unsigned exit = atomic_exchange(&exit_action, 0);
+        if (exit) {
+            const bool write = exit == EXIT_WRITE || (exit == EXIT_KEEP && !game.save_protected);
+            const bool saved = !write || !rom->battery ||
+                               (game.save_available && sync_game_save(rom, true));
+            if (!saved) {
+                atomic_store(&state_notice, FC_STATE_EXIT_FAILED);
+                continue;
+            }
+            if (write) atomic_store(&save_failed, false);
+            if (exit == EXIT_DISCARD) ESP_LOGW(TAG, "Discarded unsaved cartridge changes game=%s", rom->id);
+            else if (!write) ESP_LOGI(TAG, "Kept cartridge save game=%s", rom->id);
+            atomic_store(&request, 0);
+            break;
+        }
         const unsigned operation = atomic_exchange(&state_operation, 0);
         if (!operation) {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
         xSemaphoreTake(pause_frame_lock, portMAX_DELAY);
-        const bool load = operation == 2;
-        const esp_err_t err = load ? fc_state_load(rom) : fc_state_save(rom);
+        const esp_err_t err = operation == FC_STATE_LOAD ? fc_state_load(rom) :
+                              operation == FC_STATE_DELETE ? fc_state_delete(rom) : fc_state_save(rom);
         if (err == ESP_OK) {
-            atomic_store(&state_exists, true);
-            if (load && game.save_available) {
+            atomic_store(&state_slot, operation == FC_STATE_DELETE ? FC_SLOT_EMPTY : FC_SLOT_READY);
+            if (operation == FC_STATE_LOAD && game.save_available) {
                 game.save_protected = true;
                 atomic_store(&cartridge_choice, fc_save_has_changes());
             }
-            atomic_store(&state_notice, load ? FC_STATE_LOADED : FC_STATE_SAVED);
+            atomic_store(&state_notice, operation == FC_STATE_LOAD ? FC_STATE_LOADED :
+                         operation == FC_STATE_DELETE ? FC_STATE_DELETED : FC_STATE_SAVED);
         } else {
-            ESP_LOGW(TAG, "Could not %s state for %s: %s", load ? "load" : "save", rom->id, esp_err_to_name(err));
-            atomic_store(&state_notice, FC_STATE_FAILED);
+            ESP_LOGW(TAG, "State operation %u for %s: %s", operation, rom->id, esp_err_to_name(err));
+            atomic_store(&state_slot, fc_state_slot(rom));
+            atomic_store(&state_notice, err == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? FC_STATE_FULL : FC_STATE_FAILED);
         }
         xSemaphoreGive(pause_frame_lock);
     }
@@ -433,11 +459,7 @@ static void run_game(unsigned session)
     }
     const fc_rom_info_t *cartridge = &info;
     atomic_store(&state_supported, fc_state_supported(cartridge->mapper));
-    atomic_store(&state_exists, fc_state_exists(cartridge));
-    atomic_store(&state_notice, FC_STATE_IDLE);
-    atomic_store(&state_operation, 0);
     atomic_store(&cartridge_choice, false);
-    atomic_store(&replace_cartridge_save, false);
     atomic_store(&save_failed, false);
     game = (__typeof__(game)){.session = session, .writing_slot = -1};
     atomic_store(&ready_slot, 0);
@@ -453,8 +475,9 @@ static void run_game(unsigned session)
     const esp_timer_create_args_t config = {
         .callback = tick, .arg = xTaskGetCurrentTaskHandle(), .name = "fc_frame", .skip_unhandled_events = true,
     };
-    if (atomic_load(&request) != session || !prepare(index, cartridge) ||
-            esp_timer_create(&config, &clock) != ESP_OK ||
+    const bool prepared = atomic_load(&request) == session && prepare(index, cartridge);
+    if (prepared && fc_game_state_supported()) atomic_store(&state_slot, fc_state_slot(cartridge));
+    if (!prepared || esp_timer_create(&config, &clock) != ESP_OK ||
             esp_timer_start_periodic(clock, (1000000 + NES_REFRESH_RATE / 2) / NES_REFRESH_RATE) != ESP_OK) {
         ESP_LOGE(TAG, "Could not initialize local emulator");
         if (clock) esp_timer_delete(clock);
@@ -468,6 +491,8 @@ static void run_game(unsigned session)
     unsigned last_rendered = game.rendered, last_queued = game.queued;
     unsigned last_lcd = atomic_load(&lcd_count), last_emulated = 0, last_samples = game.samples, last_nonzero = game.nonzero;
     unsigned last_lcd_us = 0, last_core = 0, last_conversion = 0, last_apu = 0;
+    unsigned last_skipped = 0, last_busy = 0, last_replaced = 0;
+    unsigned last_lcd_gaps = 0, last_audio_drops = 0;
     while (atomic_load(&request) == session) {
         const unsigned periods = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
         if (atomic_load(&request) != session) break;
@@ -483,6 +508,7 @@ static void run_game(unsigned session)
         for (unsigned i = 0; i < due && atomic_load(&request) == session && !atomic_load(&pause_request); ++i) {
             sample_input();
             const bool draw = i + 1 == due;
+            if (!draw) ++game.skipped_draws;
             const int64_t start = esp_timer_get_time();
             const unsigned conversion_before = game.conversion_us;
             fc_core_step(draw);
@@ -498,6 +524,8 @@ static void run_game(unsigned session)
         if (interval < REPORT_US) continue;
         const unsigned lcd = atomic_load(&lcd_count);
         const unsigned lcd_time = atomic_load(&lcd_us);
+        const unsigned lcd_gaps = atomic_load(&lcd_long_gaps);
+        const unsigned audio_drops = headphones_stats().dropped - audio_start.dropped;
         const unsigned frames = game.emulated - last_emulated;
         const unsigned rendered = game.rendered - last_rendered;
         const unsigned shown = lcd - last_lcd;
@@ -507,12 +535,15 @@ static void run_game(unsigned session)
             shown * 1000000.0 / interval, game.queued - last_queued,
             game.samples - last_samples, game.nonzero - last_nonzero, game.peak,
             game.errors, game.missed, game.previous_pad, game.hit_mask, game.released, game.chord);
-        ESP_LOGI(TAG, "timing game=%s core_us=%u convert_us=%u apu_us=%u lcd_us=%u lcd_errors=%u",
+        ESP_LOGI(TAG, "timing game=%s core_us=%u convert_us=%u apu_us=%u lcd_us=%u lcd_errors=%u "
+            "skip_draw=%u no_buffer=%u replaced=%u lcd_gaps_25ms=%u audio_drops=%u",
             cartridge->id,
             (game.core_us - last_core) / (frames ? frames : 1),
             (game.conversion_us - last_conversion) / (rendered ? rendered : 1),
             (game.apu_us - last_apu) / (frames ? frames : 1),
-            (lcd_time - last_lcd_us) / (shown ? shown : 1), atomic_load(&lcd_errors));
+            (lcd_time - last_lcd_us) / (shown ? shown : 1), atomic_load(&lcd_errors),
+            game.skipped_draws - last_skipped, game.dropped_busy - last_busy,
+            game.dropped_replaced - last_replaced, lcd_gaps - last_lcd_gaps, audio_drops - last_audio_drops);
         last = now;
         last_emulated = game.emulated;
         last_rendered = game.rendered;
@@ -524,15 +555,15 @@ static void run_game(unsigned session)
         last_core = game.core_us;
         last_conversion = game.conversion_us;
         last_apu = game.apu_us;
+        last_skipped = game.skipped_draws;
+        last_busy = game.dropped_busy;
+        last_replaced = game.dropped_replaced;
+        last_lcd_gaps = lcd_gaps;
+        last_audio_drops = audio_drops;
         game.peak = 0;
     }
     esp_timer_stop(clock);
     esp_timer_delete(clock);
-    if (game.save_available && (!game.save_protected || atomic_load(&replace_cartridge_save))) {
-        atomic_store(&save_failed, !sync_game_save(cartridge, true));
-    } else if (game.save_protected) {
-        ESP_LOGI(TAG, "Kept cartridge save game=%s", cartridge->id);
-    }
     if (cartridge->mapper == 85) {
         ESP_LOGI(TAG, "VRC7 FM game=%s register_writes=%u nonzero_samples=%u",
                  cartridge->id, fc_vrc7_register_writes(), fc_vrc7_nonzero_samples());
@@ -584,27 +615,48 @@ void fc_game_init(void)
 
 void fc_game_open(unsigned index, bool wait_for_enter_release)
 {
-    if (index >= fc_rom_count()) return;
+    if (index >= fc_rom_count() || fc_game_busy()) return;
     atomic_store(&test_pulse, 0);
     atomic_store(&pause_request, false);
     atomic_store(&reset_request, false);
     atomic_store(&suppress_enter, wait_for_enter_release);
     atomic_store(&failed, false);
+    atomic_store(&state_notice, FC_STATE_IDLE);
+    atomic_store(&state_operation, 0);
+    atomic_store(&state_slot, FC_SLOT_UNKNOWN);
+    atomic_store(&exit_action, 0);
     if (++generation > (UINT_MAX >> FC_ROM_INDEX_BITS)) generation = 1;
     atomic_store(&request, (generation << FC_ROM_INDEX_BITS) | index);
     xTaskNotifyGive(worker);
 }
 
+static void queue_exit(unsigned action)
+{
+    if (!fc_game_active() || fc_game_operation_pending()) return;
+    atomic_store(&state_notice, FC_STATE_EXITING);
+    atomic_store(&exit_action, action);
+    atomic_store(&pause_request, true);
+    xTaskNotifyGive(worker);
+}
+
 void fc_game_close(void)
 {
-    atomic_store(&request, 0);
-    xTaskNotifyGive(worker);
+    queue_exit(EXIT_KEEP);
 }
 
 void fc_game_exit(bool replace)
 {
-    atomic_store(&replace_cartridge_save, replace);
-    fc_game_close();
+    queue_exit(replace ? EXIT_WRITE : EXIT_KEEP);
+}
+
+void fc_game_discard_and_exit(void)
+{
+    if (fc_game_state_notice() == FC_STATE_EXIT_FAILED) queue_exit(EXIT_DISCARD);
+}
+
+void fc_game_dismiss_exit_failure(void)
+{
+    if (fc_game_state_notice() == FC_STATE_EXIT_FAILED) atomic_store(&state_notice, FC_STATE_IDLE);
 }
 
 bool fc_game_protects_cartridge_save(void)
@@ -630,9 +682,9 @@ bool fc_game_state_supported(void)
     return atomic_load(&state_supported);
 }
 
-bool fc_game_state_exists(void)
+fc_slot_t fc_game_state_slot(void)
 {
-    return atomic_load(&state_exists);
+    return atomic_load(&state_slot);
 }
 
 fc_state_notice_t fc_game_state_notice(void)
@@ -640,18 +692,28 @@ fc_state_notice_t fc_game_state_notice(void)
     return atomic_load(&state_notice);
 }
 
-void fc_game_request_state(bool load)
+bool fc_game_operation_pending(void)
 {
-    if (!fc_game_paused() || !fc_game_state_supported() || (load && !fc_game_state_exists()) ||
-        fc_game_state_notice() == FC_STATE_WORKING) return;
-    atomic_store(&state_notice, FC_STATE_WORKING);
-    atomic_store(&state_operation, load ? 2 : 1);
+    const fc_state_notice_t notice = fc_game_state_notice();
+    return notice == FC_STATE_SAVING || notice == FC_STATE_LOADING || notice == FC_STATE_DELETING ||
+           notice == FC_STATE_EXITING;
+}
+
+void fc_game_request_state(fc_state_action_t action)
+{
+    const fc_slot_t slot = fc_game_state_slot();
+    if (!fc_game_paused() || !atomic_load(&pause_request) || !fc_game_state_supported() ||
+        fc_game_operation_pending() || (action == FC_STATE_LOAD && slot != FC_SLOT_READY) ||
+        (action == FC_STATE_DELETE && slot == FC_SLOT_EMPTY)) return;
+    atomic_store(&state_notice, action == FC_STATE_LOAD ? FC_STATE_LOADING :
+                 action == FC_STATE_DELETE ? FC_STATE_DELETING : FC_STATE_SAVING);
+    atomic_store(&state_operation, action);
     xTaskNotifyGive(worker);
 }
 
 void fc_game_resume(bool reset)
 {
-    if (fc_game_paused()) {
+    if (fc_game_paused() && !fc_game_operation_pending()) {
         atomic_store(&reset_request, reset);
         atomic_store(&pause_request, false);
         xTaskNotifyGive(worker);

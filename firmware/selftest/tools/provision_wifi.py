@@ -18,17 +18,8 @@ def main():
     idf_path = os.environ.get("IDF_PATH")
     if not idf_path:
         parser.error("Run from an ESP-IDF terminal with IDF_PATH set.")
-    partition_tools = Path(idf_path) / "components" / "partition_table"
-    table = Path("build/partition_table/partition-table.bin")
-    if not table.is_file():
+    if not Path("build/flasher_args.json").is_file():
         parser.error("Run idf.py build from the project root first.")
-    table_csv = subprocess.check_output(
-        [sys.executable, str(partition_tools / "gen_esp32part.py"), str(table)],
-        text=True,
-    )
-    expected = ["radio_wifi", "data", "nvs", "0x7e0000", "24K"]
-    if not any(row[:5] == expected for row in csv.reader(table_csv.splitlines())):
-        parser.error("The build does not have the expected radio_wifi partition.")
 
     ssid = input("2.4 GHz Wi-Fi SSID: ")
     password = getpass("Wi-Fi password: ")
@@ -53,11 +44,8 @@ def main():
             check=True,
         )
         credentials.unlink()
-        subprocess.run(
-            [sys.executable, "-m", "esptool", "--chip", "esp32s3", "--port", args.port,
-             "write_flash", "0x7e0000", str(image)],
-            check=True,
-        )
+        flash_script = Path(__file__).resolve().parents[2] / "tools" / "flash_partition.py"
+        subprocess.run([sys.executable, str(flash_script), "--port", args.port, "radio_wifi", str(image)], check=True)
 
 
 if __name__ == "__main__":

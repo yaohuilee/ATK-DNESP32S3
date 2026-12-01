@@ -2,6 +2,8 @@
 
 此工程用于在 ATK-DNESP32S3 和 ATK-MD0240 上验证 USB HID 键盘、FC 模拟和 80 MHz SPI 显示。
 
+当前布局使用 16 MiB Flash，其中应用 4 MiB、游戏库 9.4375 MiB、即时存档 2 MiB、卡带存档 512 KiB。
+
 ## 键盘检查
 
 用 ESP-IDF 5.5.2 构建。左侧 CH340 口接电脑，右侧原生 USB 接有线 HID 键盘。示例串口号按实际连接更换。
@@ -15,17 +17,22 @@ idf.py -p COM3 flash monitor
 
 ## 游戏验证
 
-`FC_ASSETS` 默认指向本目录的 `.local/`。在该目录下准备 Nofrendo 检出目录 `nes-core-size`（提交 `985c399229712b6a0bb7ffa64d7a658c95de7fd6`），再准备要使用的本地卡带文件。应用和游戏库分别生成镜像，ROM 存在板载 Flash 的 `fc_roms` 分区。
+从仓库根目录进入 `firmware/fc`，在 ESP-IDF 5.5.2 终端按下列步骤构建。`FC_ASSETS` 默认指向本目录的 `.local/`，已有依赖检出时可用 `-DFC_ASSETS=目录` 指向其父目录。应用与 ROM 库独立打包。项目提供一个可自行生成的蓝色背景诊断 ROM，用于验证新检出的构建、游戏启动和暂停菜单。
 
 ```sh
+git clone https://github.com/esp-cpp/nofrendo.git .local/nes-core-size
+git -C .local/nes-core-size checkout --detach 985c399229712b6a0bb7ffa64d7a658c95de7fd6
 idf.py -DFC_TEST_GAMES=ON build
-python tools/pack_roms.py contra=.local/contra_mapper4.nes mario=.local/super_mario_bros_zh_tw_mapper3.nes
+python tools/build_smoke_rom.py
+python tools/pack_roms.py smoke=.local/smoke.nes --output build/smoke-roms.bin
 idf.py -p COM3 flash
-python -m esptool --chip esp32s3 --port COM3 write_flash 0x410000 build/fc_roms.bin
+python ../tools/flash_partition.py --port COM3 fc_roms build/smoke-roms.bin
 idf.py -p COM3 monitor
 ```
 
-首次切换布局用 `flash` 写入新的分区表和应用，再单独写游戏库。之后仅更新模拟器时可用 `idf.py -p COM3 app-flash`，仅更新游戏库时可重新打包并写 `fc_roms`。菜单从镜像索引列出全部条目，加载选中的一款到 PSRAM 并校验 CRC。可启动符合当前规则的 Mapper 0、2、3、4、5 和 85 的 NTSC iNES 卡带。Mapper 0 支持 16/32 KiB PRG-ROM 加 8 KiB CHR-ROM。Mapper 2 支持 32/64/128/256 KiB PRG-ROM 加 8 KiB CHR-RAM。Mapper 5 和 85 的入口只开放给本文两种卡带布局。其他条目仍可浏览并标明不支持。
+首次切换布局用 `flash` 写入分区表和应用。测试镜像会替换设备游戏库，请用测试板或先保留现有游戏库镜像。启动后选择 `smoke`，屏幕出现蓝色背景，按 `Esc` 打开暂停菜单。也可在串口发送 `run smoke`、`pause`、`resume`、`stop` 验证流程。
+
+日常更新应用用 `python ../tools/flash_partition.py --port COM3 factory build/ATK-DNESP32S3-FC.bin`。更新游戏库时，用 `python tools/pack_roms.py contra=.local/contra_mapper4.nes mario=.local/super_mario_bros_zh_tw_mapper3.nes` 打包自己的 ROM，再用 `python ../tools/flash_partition.py --port COM3 fc_roms build/fc_roms.bin` 写入。工具读取板上实际分区表并与构建所用布局核对。菜单从镜像列出条目，加载选中的一款到 PSRAM 并校验 CRC。支持符合当前规则的 Mapper 0、2、3、4、5 和 85 的 NTSC iNES 卡带。Mapper 0 支持 16/32 KiB PRG-ROM 加 8 KiB CHR-ROM。Mapper 2 支持 32/64/128/256 KiB PRG-ROM 加 8 KiB CHR-RAM。Mapper 5 和 85 的入口只开放给本文两种卡带布局。其他条目仍可浏览并标明不支持。
 
 现有中文菜单条目除 `contra`、`mario` 外，还包括以下从本地 RG350 FC 游戏库导入的文件。用对应 ID 把解压出的 `.nes` 追加为 `pack_roms.py` 的 `ID=路径` 参数，打包时一并列出要保留的旧条目。
 
@@ -59,7 +66,7 @@ RG350 的《赤色要塞》本地文件 CRC32 为 `d7dfa90f`。导入副本仅�
 
 ### 卡带存档
 
-在游戏本身的存档菜单或存档点操作后，按 `Esc` 打开暂停菜单，再选「退出」提交卡带 RAM。重新启动游戏时自动读回，再从游戏自己的菜单继续。运行时也按需自动保存，检测到 RAM 变化并稳定约两秒后写入，连续变化约 20 秒时也会写入。两次自动写入至少间隔 15 秒。若读写失败，游戏库会显示「卡带存档失败」。
+在游戏本身的存档菜单或存档点操作后，按 `Esc` 打开暂停菜单，再选「退出」提交卡带 RAM。重新启动游戏时自动读回，再从游戏自己的菜单继续。运行时也按需自动保存，检测到 RAM 变化并稳定约两秒后写入，连续变化约 20 秒时也会写入。两次自动写入至少间隔 15 秒。退出时若提交失败，会保留当前暂停现场，可重试、返回暂停菜单或放弃未写入的进度并退出。
 
 存档按 ROM 内容的 CRC32 和大小区分。菜单改名、排序和应用升级可沿用原记录。《圣斗士星矢》保存固件模拟的 64 KiB 卡带 RAM，《拉格朗日点》保存 8 KiB。应用和游戏库分别烧录时都避开存档分区。清空整片 Flash 会一起清除存档。 [ESP-IDF NVS 存储](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/api-reference/storage/nvs_flash.html)
 
@@ -77,9 +84,9 @@ RG350 的《赤色要塞》本地文件 CRC32 为 `d7dfa90f`。导入副本仅�
 
 游戏中按 `Esc` 在帧边界暂停，`↑` / `↓` 选择，`Enter` 确认，再按 `Esc` 恢复。菜单包括「恢复、重置、保存、加载、退出」。重置和覆盖已有的即时存档需要确认。加载后仍保持暂停，无可用存档时「加载」置灰。选择「退出」才回到游戏库。
 
-每个 ROM 有一个即时存档槽。记录包含 CPU、PPU、APU、输入读数、卡带 RAM、Mapper 状态和一张索引色定格图。启动同一款游戏后，从暂停菜单选择「加载」即可恢复。加载即时存档后，该局会暂停卡带自动回写。若退出时卡带 RAM 与 Flash 不同，用 `←` / `→` 选择「保留原卡带」或「写回卡带」，默认保留。
+每个 ROM 有一个即时存档槽。记录包含 CPU、PPU、APU、输入读数、卡带 RAM、Mapper 状态和一张索引色定格图。加载行会标示空槽、可加载、旧版存档、存档损坏或无法读取。已有记录时，覆盖前需要确认。在「保存」或「加载」行按 `Delete`，确认后可删除该游戏的即时存档。空间不足时可进入其他游戏删除其即时存档，再重试保存。加载即时存档后，该局会暂停卡带自动回写。若退出时卡带 RAM 与 Flash 不同，用 `←` / `→` 选择「保留原卡带」或「写回卡带」，默认保留。
 
-串口命令 `pause`、`resume`、`reset`、`state-save`、`state-load` 可验证暂停和即时存档。加载旧档后，`stop` 保留原卡带存档，暂停时的 `exit-write` 明确写回。
+串口命令 `pause`、`resume`、`reset`、`state-save`、`state-load` 可验证暂停和即时存档。`state-save` 只写空槽，`state-overwrite` 明确覆盖。加载即时存档后，`stop` 保留原卡带存档，暂停时的 `exit-write` 明确写回。
 
 LCD 将完整的 256×240 游戏画面横向按 5:4 最近邻放大到 320×240，保留全部 240 行。以下快捷键在游戏库和游戏内均可使用。
 
@@ -98,7 +105,7 @@ LCD 将完整的 256×240 游戏画面横向按 5:4 最近邻放大到 320×240�
 
 | 阶段 | 功能 | 验收 |
 | --- | --- | --- |
-| 第一版游戏库 | 4 MiB 应用、11.4375 MiB Flash 游戏库、默认 USB 键盘菜单。按当前索引加载 Mapper 3 / 4。 | 两款已知 ROM 可从菜单逐一启动、返回并再次进入；空库和不支持的条目有提示；复核键盘、耳机和写屏。 |
+| 第一版游戏库 | 4 MiB 应用、独立 Flash 游戏库、默认 USB 键盘菜单。 | 两款已知 ROM 可从菜单逐一启动、返回并再次进入；空库和不支持的条目有提示；复核键盘、耳机和写屏。 |
 | 扩充兼容 | 按本地 ROM 库的分布增加常见 Mapper，分别检查 PAL 时序、扩展音频和特殊外设。 | 每种 Mapper 使用实际代表游戏验证开局、关卡和声音，逐批记录兼容范围和应用体积。 |
 | 游戏内存档 | 将卡带 RAM 写入 512 KiB 的 `fc_saves`。 | 实板已验证退出保存、运行中自动保存及复位后读回。 |
 | 即时存档 | 在帧边界保存，每款一个独立槽。 | 校验 ROM、格式版本和 CRC，验证重启加载、运行及卡带保护。 |
@@ -141,7 +148,7 @@ LCD 将完整的 256×240 游戏画面横向按 5:4 最近邻放大到 320×240�
 
 ### Flash 游戏库
 
-通过左侧 CH340 的 COM3 烧录并校验引导程序、分区表、应用及游戏库。实板识别 4 MiB 应用分区、11.4375 MiB 游戏库和 512 KiB 预留存档分区，启动后枚举右口 USB Boot HID 键盘。
+通过左侧 CH340 的 COM3 烧录并校验引导程序、分区表、应用及游戏库。第一版布局使用 4 MiB 应用分区、11.4375 MiB 游戏库和 512 KiB 预留卡带存档分区。后续从原游戏库尾部划出 2 MiB 给即时存档。启动后枚举右口 USB Boot HID 键盘。
 
 首次加载游戏时，Flash 读取触发了 ESP-IDF 的任务栈检查。将游戏任务移到片上 RAM 后重新烧录，按《魂斗罗》《超级马力欧兄弟》《魂斗罗》的顺序用串口启动、运行和退出。三次 ROM 的 PSRAM 拷贝都通过 CRC 校验。每次约 6 秒，模拟 362 帧、LCD 传输 361 帧，LCD 错误和耳机音频写入错误均为 0。串口自动测试结束后回到游戏库。
 

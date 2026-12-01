@@ -32,6 +32,7 @@ static void device_controls(uint32_t pressed)
 
 static bool launch_id(const char *id, unsigned *selected)
 {
+    if (fc_game_busy()) return false;
     for (unsigned index = 0; index < fc_rom_count(); ++index) {
         fc_rom_info_t info;
         if (fc_rom_info(index, &info) == ESP_OK && info.supported && strcmp(info.id, id) == 0) {
@@ -63,8 +64,11 @@ static void command(const char *line, unsigned *selected)
         fc_game_pause();
     } else if (strcmp(line, "resume") == 0 || strcmp(line, "reset") == 0) {
         fc_game_resume(strcmp(line, "reset") == 0);
-    } else if (strcmp(line, "state-save") == 0 || strcmp(line, "state-load") == 0) {
-        fc_game_request_state(strcmp(line, "state-load") == 0);
+    } else if (strcmp(line, "state-load") == 0) {
+        fc_game_request_state(FC_STATE_LOAD);
+    } else if (strcmp(line, "state-overwrite") == 0 ||
+               (strcmp(line, "state-save") == 0 && fc_game_state_slot() == FC_SLOT_EMPTY)) {
+        fc_game_request_state(FC_STATE_SAVE);
     } else if (strcmp(line, "vol-") == 0) {
         device_controls(PAD_VOLUME_DOWN);
     } else if (strcmp(line, "vol+") == 0) {
@@ -104,7 +108,9 @@ static void game_controls(void)
     bool dirty = true, keyboard_present = keyboard_connected();
     bool help_open = false;
     bool pause_drawn = false, confirming = false, replace_save = false;
+    bool delete_confirm = false;
     fc_pause_item_t pause_item = FC_PAUSE_RESUME;
+    fc_exit_item_t exit_item = FC_EXIT_RETRY;
     fc_state_notice_t shown_state_notice = FC_STATE_IDLE;
     unsigned shown_brightness = 0;
     speaker_state_t shown_speaker = {0};
@@ -129,18 +135,46 @@ static void game_controls(void)
                 pause_drawn = false;
                 confirming = false;
                 replace_save = false;
+                delete_confirm = false;
                 pause_item = FC_PAUSE_RESUME;
                 continue;
             }
             const fc_pause_item_t previous = pause_item;
             const bool was_confirming = confirming;
             const bool was_replacing = replace_save;
-            const fc_state_notice_t notice = fc_game_state_notice();
-            if (notice == FC_STATE_WORKING) {
-                continue;
+            const bool was_deleting = delete_confirm;
+            const fc_state_notice_t starting_notice = fc_game_state_notice();
+            if (starting_notice == FC_STATE_EXIT_FAILED && shown_state_notice != FC_STATE_EXIT_FAILED) {
+                exit_item = FC_EXIT_RETRY;
+            }
+            const fc_exit_item_t previous_exit = exit_item;
+            if (starting_notice == FC_STATE_EXIT_FAILED) {
+                if ((pressed & PAD_UP) && exit_item > FC_EXIT_RETRY) --exit_item;
+                if ((pressed & PAD_DOWN) && exit_item < FC_EXIT_DISCARD) ++exit_item;
+                if ((pressed & PAD_ESCAPE) || ((pressed & PAD_START) && exit_item == FC_EXIT_RETURN)) {
+                    fc_game_dismiss_exit_failure();
+                    confirming = false;
+                    pause_item = FC_PAUSE_RESUME;
+                } else if ((pressed & PAD_START) && exit_item == FC_EXIT_RETRY) {
+                    fc_game_exit(true);
+                } else if ((pressed & PAD_START) && exit_item == FC_EXIT_DISCARD) {
+                    fc_game_discard_and_exit();
+                }
+            } else if (fc_game_operation_pending()) {
+                // Ignore pause actions while the emulator owns the current storage operation.
+            } else if (delete_confirm) {
+                if (pressed & (PAD_ESCAPE | PAD_START)) {
+                    delete_confirm = false;
+                    if (!(pressed & PAD_ESCAPE)) fc_game_request_state(FC_STATE_DELETE);
+                }
             } else if (pressed & PAD_ESCAPE) {
                 if (confirming) confirming = false;
                 else fc_game_resume(false);
+            } else if ((pressed & PAD_DELETE) && !confirming &&
+                       (pause_item == FC_PAUSE_SAVE || pause_item == FC_PAUSE_LOAD) &&
+                       fc_game_state_supported() && fc_game_state_slot() != FC_SLOT_EMPTY &&
+                       fc_game_state_slot() != FC_SLOT_UNKNOWN) {
+                delete_confirm = true;
             } else if (pressed & PAD_START) {
                 if (pause_item == FC_PAUSE_RESUME) fc_game_resume(false);
                 if (pause_item == FC_PAUSE_EXIT) {
@@ -157,14 +191,14 @@ static void game_controls(void)
                     else confirming = true;
                 }
                 if (pause_item == FC_PAUSE_SAVE && fc_game_state_supported()) {
-                    if (confirming || !fc_game_state_exists()) {
+                    if (confirming || fc_game_state_slot() == FC_SLOT_EMPTY) {
                         confirming = false;
-                        fc_game_request_state(false);
+                        fc_game_request_state(FC_STATE_SAVE);
                     } else {
                         confirming = true;
                     }
                 }
-                if (pause_item == FC_PAUSE_LOAD) fc_game_request_state(true);
+                if (pause_item == FC_PAUSE_LOAD) fc_game_request_state(FC_STATE_LOAD);
             } else if (confirming && pause_item == FC_PAUSE_EXIT) {
                 if (pressed & PAD_LEFT) replace_save = false;
                 if (pressed & PAD_RIGHT) replace_save = true;
@@ -172,10 +206,13 @@ static void game_controls(void)
                 if ((pressed & PAD_UP) && pause_item > FC_PAUSE_RESUME) --pause_item;
                 if ((pressed & PAD_DOWN) && pause_item < FC_PAUSE_EXIT) ++pause_item;
             }
+            const fc_state_notice_t notice = fc_game_state_notice();
             const unsigned brightness = display_brightness_level();
             if (!pause_drawn || previous != pause_item || was_confirming != confirming ||
-                    was_replacing != replace_save || brightness != shown_brightness || notice != shown_state_notice) {
-                const esp_err_t err = menu_draw_pause(selected, pause_item, confirming, replace_save);
+                    was_replacing != replace_save || was_deleting != delete_confirm || previous_exit != exit_item ||
+                    brightness != shown_brightness || notice != shown_state_notice) {
+                const esp_err_t err = menu_draw_pause(selected, pause_item, confirming, replace_save,
+                                                      delete_confirm, exit_item, notice);
                 if (err != ESP_OK) ESP_LOGE("FC_TEST", "Pause display: %s", esp_err_to_name(err));
                 pause_drawn = true;
                 shown_brightness = brightness;

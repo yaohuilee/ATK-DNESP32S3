@@ -41,6 +41,7 @@ static uint32_t usage_to_pad(uint8_t usage)
     case 0x50: return PAD_LEFT;
     case 0x4f: return PAD_RIGHT;
     case 0x29: return PAD_ESCAPE;
+    case 0x4c: return PAD_DELETE;
     case 0x3a: return PAD_HELP;    // F1
     case 0x3b: return PAD_DIM;     // F2
     case 0x3c: return PAD_BRIGHTEN; // F3

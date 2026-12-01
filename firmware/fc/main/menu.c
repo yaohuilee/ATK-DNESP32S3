@@ -145,10 +145,14 @@ static const char *title_for(const char *id)
     return id;
 }
 
-esp_err_t menu_draw_pause(unsigned selected, fc_pause_item_t item, bool confirming, bool replace_save)
+esp_err_t menu_draw_pause(unsigned selected, fc_pause_item_t item, bool confirming, bool replace_save,
+                          bool delete_confirm, fc_exit_item_t exit_item, fc_state_notice_t notice)
 {
-    if (!fc_game_pause_frame(pixels)) return ESP_OK;
+    const bool pending = notice == FC_STATE_SAVING || notice == FC_STATE_LOADING ||
+                         notice == FC_STATE_DELETING || notice == FC_STATE_EXITING;
+    if (!pending && !fc_game_pause_frame(pixels)) return ESP_OK;
     static const char *const labels[] = {"恢复", "重置", "保存", "加载", "退出"};
+    static const char *const failure_labels[] = {"重试保存", "返回暂停菜单", "放弃进度并退出"};
     enum {
         PANEL_X = 40, PANEL_Y = MARGIN, PAUSE_WIDTH = FC_WIDTH - 2 * PANEL_X,
         INNER_X = PANEL_X + MARGIN, INNER_Y = PANEL_Y + MARGIN,
@@ -163,31 +167,55 @@ esp_err_t menu_draw_pause(unsigned selected, fc_pause_item_t item, bool confirmi
     brightness = display_brightness_level();
     fill(PANEL_X, PANEL_Y, PAUSE_WIDTH, PAUSE_HEIGHT, BACKGROUND);
     fill(INNER_X, INNER_Y, INNER_WIDTH, PAUSE_HEADER_HEIGHT, HEADER);
-    text_at(TEXT_LEFT, INNER_Y + 3, TEXT_RIGHT, "游戏暂停", WHITE);
+    const bool exit_failed = notice == FC_STATE_EXIT_FAILED;
+    text_at(TEXT_LEFT, INNER_Y + 3, TEXT_RIGHT, exit_failed ? "卡带存档失败" : "游戏暂停",
+            exit_failed ? ALERT : WHITE);
     fc_rom_info_t info;
     if (fc_rom_info(selected, &info) == ESP_OK) {
         text_at(TEXT_LEFT, INNER_Y + 23, TEXT_RIGHT, title_for(info.id), MUTED);
     }
-    for (unsigned i = 0; i < FC_PAUSE_ITEMS; ++i) {
+    const fc_slot_t slot = fc_game_state_slot();
+    const unsigned rows = exit_failed ? sizeof(failure_labels) / sizeof(failure_labels[0]) : FC_PAUSE_ITEMS;
+    for (unsigned i = 0; i < rows; ++i) {
         const unsigned row = ROWS_TOP + i * ROW_PITCH;
-        const bool available = (i != FC_PAUSE_SAVE || fc_game_state_supported()) &&
-                               (i != FC_PAUSE_LOAD || fc_game_state_exists());
-        fill(INNER_X, row, INNER_WIDTH, ROW_HEIGHT, i == item ? SELECTED : CARD);
-        const char *label = labels[i];
-        if (confirming && i == FC_PAUSE_EXIT) {
+        const bool available = exit_failed || ((i != FC_PAUSE_SAVE || fc_game_state_supported()) &&
+                                              (i != FC_PAUSE_LOAD || slot == FC_SLOT_READY));
+        fill(INNER_X, row, INNER_WIDTH, ROW_HEIGHT, i == (exit_failed ? (unsigned)exit_item : (unsigned)item) ?
+             SELECTED : CARD);
+        const char *label = exit_failed ? failure_labels[i] : labels[i];
+        if (!pending && !exit_failed && confirming && i == FC_PAUSE_EXIT) {
             label = replace_save ? "< 写回卡带 >" : "< 保留原卡带 >";
         }
-        text_at(TEXT_LEFT, row + (ROW_HEIGHT - GLYPH_HEIGHT) / 2, TEXT_RIGHT, label, available ? WHITE : MUTED);
+        const unsigned text_y = row + (ROW_HEIGHT - GLYPH_HEIGHT) / 2;
+        text_at(TEXT_LEFT, text_y, TEXT_RIGHT, label, available ? WHITE : MUTED);
+        if (!exit_failed && i == FC_PAUSE_LOAD) {
+            static const char *const slot_labels[] = {"空槽", "可加载", "旧版存档", "存档损坏", "无法读取"};
+            text_right(TEXT_LEFT + 40, TEXT_RIGHT, text_y, slot_labels[slot], MUTED);
+        }
     }
     const char *footer = "Enter 确认/Esc 恢复";
-    if (confirming) {
+    if (exit_failed) {
+        footer = "Enter 确认/Esc 返回";
+    } else if (pending) {
+        if (notice == FC_STATE_SAVING) footer = "正在保存";
+        if (notice == FC_STATE_LOADING) footer = "正在加载";
+        if (notice == FC_STATE_DELETING) footer = "正在删除";
+        if (notice == FC_STATE_EXITING) footer = "正在退出";
+    } else if (delete_confirm) {
+        footer = "Enter 删除/Esc 取消";
+    } else if (confirming) {
         if (item == FC_PAUSE_SAVE) footer = "Enter 覆盖/Esc 取消";
         if (item == FC_PAUSE_RESET) footer = "Enter 重置/Esc 取消";
         if (item == FC_PAUSE_EXIT) footer = "Enter 退出/Esc 取消";
     } else {
-        switch (fc_game_state_notice()) {
+        if ((item == FC_PAUSE_SAVE || item == FC_PAUSE_LOAD) && slot != FC_SLOT_EMPTY && slot != FC_SLOT_UNKNOWN) {
+            footer = "Enter 确认/Del 删除";
+        }
+        switch (notice) {
         case FC_STATE_SAVED: footer = "即时存档已保存"; break;
         case FC_STATE_LOADED: footer = "已加载/Esc 恢复"; break;
+        case FC_STATE_DELETED: footer = "已删除即时存档"; break;
+        case FC_STATE_FULL: footer = "空间不足/Del 删除"; break;
         case FC_STATE_FAILED: footer = "即时存档操作失败"; break;
         default: break;
         }

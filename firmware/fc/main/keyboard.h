@@ -10,6 +10,7 @@ enum {
     PAD_HELP = 1 << 11,
     PAD_DIM = 1 << 12, PAD_BRIGHTEN = 1 << 13,
     PAD_SPEAKER_DOWN = 1 << 14, PAD_SPEAKER_UP = 1 << 15, PAD_SPEAKER_MUTE = 1 << 16,
+    PAD_DELETE = 1 << 17,
 };
 
 void keyboard_start(void);

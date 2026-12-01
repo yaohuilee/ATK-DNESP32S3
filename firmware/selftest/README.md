@@ -44,7 +44,7 @@ idf.py build
 idf.py -p COM16 flash monitor
 ```
 
-`COM16` 是测试机上右侧 USB 口的示例，换成自己的端口。首次安装使用 `flash` 写入 bootloader、分区表和应用。该操作会替换设备原有固件和分区表。已经使用本项目分区表时，可以用 `idf.py -p COM16 app-flash` 只更新应用。串口波特率为 115200。
+`COM16` 是测试机上右侧 USB 口的示例，换成自己的端口。首次安装使用 `flash` 写入 bootloader、分区表和应用。该操作会替换设备原有固件和分区表。单独更新应用时，用 `python ../tools/flash_partition.py --port COM16 factory build/ATK-DNESP32S3.bin` 检查设备分区表后写入。串口波特率为 115200。
 
 ### 可选配网
 

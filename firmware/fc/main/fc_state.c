@@ -73,15 +73,6 @@ static void make_key(const fc_rom_info_t *rom, char key[16])
     snprintf(key, 16, "%08" PRIx32 "%06" PRIx32, rom->crc32, rom->size);
 }
 
-bool fc_state_exists(const fc_rom_info_t *rom)
-{
-    if (!fc_state_supported(rom->mapper)) return false;
-    char key[16];
-    make_key(rom, key);
-    size_t size;
-    return nvs_get_blob(storage, key, NULL, &size) == ESP_OK && size == state_size(rom->mapper);
-}
-
 static bool page_offset(uintptr_t address, const uint8_t *base, size_t size, size_t page, uint32_t *offset)
 {
     const uintptr_t start = (uintptr_t)base;
@@ -279,31 +270,74 @@ esp_err_t fc_state_save(const fc_rom_info_t *rom)
     return err;
 }
 
-esp_err_t fc_state_load(const fc_rom_info_t *rom)
+static esp_err_t read_state(const fc_rom_info_t *rom, state_t **result)
 {
     if (!fc_state_supported(rom->mapper)) return ESP_ERR_NOT_SUPPORTED;
     const size_t expected_size = state_size(rom->mapper);
-    state_t *state = heap_caps_malloc(expected_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!state) return ESP_ERR_NO_MEM;
     char key[16];
     make_key(rom, key);
-    size_t size = expected_size;
-    esp_err_t err = nvs_get_blob(storage, key, state, &size);
+    size_t size;
+    esp_err_t err = nvs_get_blob(storage, key, NULL, &size);
+    if (err != ESP_OK) return err;
+    if (size < offsetof(state_t, cpu)) return ESP_ERR_INVALID_RESPONSE;
+    state_t *state = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!state) return ESP_ERR_NO_MEM;
+    err = nvs_get_blob(storage, key, state, &size);
     if (err == ESP_OK) {
-        if (size != expected_size || state->size != expected_size ||
-                state->magic != STATE_MAGIC || state->version != STATE_VERSION ||
+        if (size < offsetof(state_t, cpu) || state->size != size || state->magic != STATE_MAGIC ||
                 state->rom_size != rom->size || state->rom_crc != rom->crc32 || state->mapper != rom->mapper) {
+            err = ESP_ERR_INVALID_RESPONSE;
+        } else if (state->version != STATE_VERSION) {
             err = ESP_ERR_INVALID_VERSION;
+        } else if (size != expected_size) {
+            err = ESP_ERR_INVALID_RESPONSE;
         } else if (state->checksum != checksum(state)) {
             err = ESP_ERR_INVALID_CRC;
         } else if (!bind_pages(state, nes_context->rominfo) || !validate_extension(state)) {
             err = ESP_ERR_INVALID_STATE;
-        } else {
-            restore(state);
-            ESP_LOGI(TAG, "Loaded state game=%s bytes=%u crc=%08" PRIx32,
-                     rom->id, (unsigned)size, state->checksum);
         }
     }
+    if (err == ESP_OK) *result = state;
+    else heap_caps_free(state);
+    return err;
+}
+
+fc_slot_t fc_state_slot(const fc_rom_info_t *rom)
+{
+    state_t *state = NULL;
+    const esp_err_t err = read_state(rom, &state);
     heap_caps_free(state);
+    switch (err) {
+    case ESP_OK: return FC_SLOT_READY;
+    case ESP_ERR_NVS_NOT_FOUND: return FC_SLOT_EMPTY;
+    case ESP_ERR_INVALID_VERSION: return FC_SLOT_OLD;
+    case ESP_ERR_INVALID_RESPONSE:
+    case ESP_ERR_INVALID_CRC:
+    case ESP_ERR_INVALID_STATE:
+    case ESP_ERR_NVS_TYPE_MISMATCH: return FC_SLOT_DAMAGED;
+    default: return FC_SLOT_UNKNOWN;
+    }
+}
+
+esp_err_t fc_state_load(const fc_rom_info_t *rom)
+{
+    state_t *state = NULL;
+    const esp_err_t err = read_state(rom, &state);
+    if (err == ESP_OK) {
+        restore(state);
+        ESP_LOGI(TAG, "Loaded state game=%s bytes=%u crc=%08" PRIx32, rom->id, state->size, state->checksum);
+        heap_caps_free(state);
+    }
+    return err;
+}
+
+esp_err_t fc_state_delete(const fc_rom_info_t *rom)
+{
+    if (!fc_state_supported(rom->mapper)) return ESP_ERR_NOT_SUPPORTED;
+    char key[16];
+    make_key(rom, key);
+    esp_err_t err = nvs_erase_key(storage, key);
+    if (err == ESP_OK) err = nvs_commit(storage);
+    if (err == ESP_OK) ESP_LOGI(TAG, "Deleted state game=%s", rom->id);
     return err;
 }
