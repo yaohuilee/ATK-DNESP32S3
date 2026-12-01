@@ -69,7 +69,7 @@ static atomic_bool state_supported, cartridge_choice;
 static unsigned generation;
 static nes6502_context cpu_work;
 static struct {
-    uint8_t *pool, *rom, *internal_bitmap;
+    uint8_t *pool, *rom, *internal_bitmap, *internal_cpu_ram;
     uint16_t *frames[FRAME_SLOTS];
     uint16_t frame_colors[FRAME_SLOTS][256];
     bool indexed_frames, save_available, save_protected;
@@ -313,6 +313,11 @@ static bool prepare(unsigned index, const fc_rom_info_t *cartridge)
     game.pad = (nesinput_t){.type = INP_JOYPAD0};
     input_register(&game.pad);
     nes_context = nes_create();
+    if (nes_context) {
+        // Zero page and stack accesses are on the CPU interpreter's hot path.
+        game.internal_cpu_ram = heap_caps_malloc(FC_CPU_RAM_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (game.internal_cpu_ram) nes_context->cpu->mem_page[0] = game.internal_cpu_ram;
+    }
     // The upstream loader copies a full PATH_MAX-sized slot from the caller.
     static const char title[PATH_MAX + 1] = "game.nes";
     if (!nes_context || nes_insertcart(title, nes_context) != 0 ||
@@ -359,6 +364,7 @@ static void release_game(void)
     heap_caps_free(game.rom);
     heap_caps_free(game.pool);
     heap_caps_free(game.internal_bitmap);
+    heap_caps_free(game.internal_cpu_ram);
 }
 
 static void log_session_memory(const fc_rom_info_t *cartridge, const char *stage)

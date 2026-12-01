@@ -15,7 +15,7 @@
 
 enum {
     STATE_MAGIC = 0x31534346, STATE_VERSION = 1,
-    CPU_RAM_BYTES = 2048, SRAM_BYTES = 8192, CHR_RAM_BYTES = 8192,
+    SRAM_BYTES = 8192, CHR_RAM_BYTES = 8192,
     CPU_PAGE_BYTES = 4096, PPU_PAGE_BYTES = 1024,
 };
 enum { PAGE_PRG = 1, PAGE_SRAM, PAGE_EXTRA };
@@ -36,7 +36,7 @@ typedef struct {
     int scanline, fiq_cycles;
     float scanline_cycles;
     uint8_t fiq_state, fiq_occurred;
-    uint8_t cpu_ram[CPU_RAM_BYTES], sram[SRAM_BYTES], chr_ram[CHR_RAM_BYTES];
+    uint8_t cpu_ram[FC_CPU_RAM_BYTES], sram[SRAM_BYTES], chr_ram[CHR_RAM_BYTES];
     uint8_t frame[FC_NES_WIDTH * FC_HEIGHT];
 } state_t;
 

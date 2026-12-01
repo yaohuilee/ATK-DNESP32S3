@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+enum { FC_CPU_RAM_BYTES = 2048 };
+
 typedef enum {
     FC_STATE_IDLE, FC_STATE_SAVING, FC_STATE_LOADING, FC_STATE_DELETING,
     FC_STATE_SAVED, FC_STATE_LOADED, FC_STATE_DELETED, FC_STATE_FULL, FC_STATE_FAILED,

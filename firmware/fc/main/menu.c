@@ -207,15 +207,15 @@ esp_err_t menu_draw_pause(unsigned selected, fc_pause_item_t item, bool confirmi
         if (item == FC_PAUSE_SAVE) footer = "Enter 覆盖/Esc 取消";
         if (item == FC_PAUSE_RESET) footer = "Enter 重置/Esc 取消";
         if (item == FC_PAUSE_EXIT) footer = "Enter 退出/Esc 取消";
-    } else {
-        if ((item == FC_PAUSE_SAVE || item == FC_PAUSE_LOAD) && slot != FC_SLOT_EMPTY && slot != FC_SLOT_UNKNOWN) {
+    } else if (item == FC_PAUSE_SAVE || item == FC_PAUSE_LOAD) {
+        if (slot != FC_SLOT_EMPTY && slot != FC_SLOT_UNKNOWN) {
             footer = "Enter 确认/Del 删除";
         }
         switch (notice) {
         case FC_STATE_SAVED: footer = "即时存档已保存"; break;
         case FC_STATE_LOADED: footer = "已加载/Esc 恢复"; break;
         case FC_STATE_DELETED: footer = "已删除即时存档"; break;
-        case FC_STATE_FULL: footer = "空间不足/Del 删除"; break;
+        case FC_STATE_FULL: footer = slot == FC_SLOT_EMPTY ? "即时存档空间不足" : "空间不足/Del 删除"; break;
         case FC_STATE_FAILED: footer = "即时存档操作失败"; break;
         default: break;
         }
