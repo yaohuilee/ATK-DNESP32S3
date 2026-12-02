@@ -48,6 +48,8 @@ static uint32_t usage_to_pad(uint8_t usage)
     case 0x3e: return PAD_SPEAKER_DOWN; // F5
     case 0x3f: return PAD_SPEAKER_UP;   // F6
     case 0x40: return PAD_SPEAKER_MUTE; // F7
+    case 0x41: return PAD_AUDIO_TEST;   // F8
+    case 0x42: return PAD_AUDIO_REFERENCE; // F9
     case 0x2d:
     case 0x56: return PAD_VOLUME_DOWN; // - and keypad -
     case 0x2e:

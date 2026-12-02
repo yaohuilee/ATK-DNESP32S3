@@ -18,6 +18,8 @@ typedef struct {
 esp_err_t headphones_init(void);
 void headphones_submit(const int16_t pcm[FC_PCM_SAMPLES]);
 void headphones_discard_pending(void);
+esp_err_t headphones_test_tone(void);
+esp_err_t headphones_test_reference(void);
 void headphones_adjust(int step);
 void speaker_adjust(int direction);
 void speaker_toggle_mute(void);

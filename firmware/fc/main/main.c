@@ -28,6 +28,14 @@ static void device_controls(uint32_t pressed)
     if (pressed & PAD_SPEAKER_DOWN) speaker_adjust(-1);
     if (pressed & PAD_SPEAKER_UP) speaker_adjust(1);
     if (pressed & PAD_SPEAKER_MUTE) speaker_toggle_mute();
+    if ((pressed & PAD_AUDIO_TEST) && !fc_game_busy()) {
+        const esp_err_t err = headphones_test_tone();
+        if (err != ESP_OK) ESP_LOGW("FC_TEST", "Audio tone test: %s", esp_err_to_name(err));
+    }
+    if ((pressed & PAD_AUDIO_REFERENCE) && !fc_game_busy()) {
+        const esp_err_t err = headphones_test_reference();
+        if (err != ESP_OK) ESP_LOGW("FC_TEST", "Reference audio test: %s", esp_err_to_name(err));
+    }
 }
 
 static bool launch_id(const char *id, unsigned *selected)
@@ -83,6 +91,10 @@ static void command(const char *line, unsigned *selected)
         device_controls(PAD_SPEAKER_UP);
     } else if (strcmp(line, "speaker-mute") == 0) {
         device_controls(PAD_SPEAKER_MUTE);
+    } else if (strcmp(line, "audio-test") == 0) {
+        device_controls(PAD_AUDIO_TEST);
+    } else if (strcmp(line, "audio-ref") == 0) {
+        device_controls(PAD_AUDIO_REFERENCE);
     }
 }
 
